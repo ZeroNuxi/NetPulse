@@ -56,7 +56,7 @@
           </svg>
           <span data-i18n="nav_options">Settings &amp; Gateway</span>
         </a>
-        <a href="../speedtest/speedtest.html" class="nav-link nav-link-icon-only" title="NetPulse Mini Speedtest" data-i18n-title="nav_speedtest">
+        <a href="../speedtest/speedtest.html" class="nav-link nav-link-icon-only" title="NetPulse Throughput Probe" data-i18n-title="nav_speedtest">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 14l3-3"></path>
             <path d="M3.34 17a10 10 0 1 1 17.32 0"></path>
@@ -132,16 +132,6 @@
             <span class="form-hint" data-i18n="opt_gateway_ip_hint">Standard default is 192.168.1.1 (Supports 192.168.*.* and 10.*.*.*)</span>
           </div>
 
-          <div class="form-group">
-            <label for="cfg-router-model" class="form-label" data-i18n="opt_router_model">Router Device Profile</label>
-            <select id="cfg-router-model" class="form-select">
-              <option value="zyxel_nr5103e" data-i18n="opt_model_zyxel">Zyxel NR5103E / NR5101 5G</option>
-              <option value="huawei_b535" data-i18n="opt_model_huawei">Huawei B535 / B818 4G/5G</option>
-              <option value="zte_mc801a" data-i18n="opt_model_zte">ZTE MC801A / MC888 5G</option>
-              <option value="generic" data-i18n="opt_model_generic">Generic Cellular Gateway (Auto-Detect)</option>
-            </select>
-          </div>
-
           <div class="form-actions-inline">
             <button id="btn-test-gateway" class="btn btn-secondary" type="button">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
@@ -152,6 +142,13 @@
             </button>
             <span id="gateway-test-status" class="test-status mono"></span>
           </div>
+
+          <div class="form-actions-inline" style="margin-top: 14px;">
+            <button id="btn-grant-site-access" class="btn btn-secondary" type="button" data-i18n="btn_grant_site_access">Grant Router &amp; Speedtest Access</button>
+            <button id="btn-revoke-site-access" class="btn btn-secondary" type="button" data-i18n="btn_revoke_site_access">Revoke Site Access</button>
+          </div>
+          <p class="form-hint" data-i18n="site_access_note">Needed for auto-fill and automatic capture. Until granted, manual scan from the popup still works.</p>
+          <p id="site-access-status" class="form-hint mono" data-i18n="site_access_unknown">Checking site access...</p>
         </section>
 
         <!-- Card 2: Automated Credential Vault -->
@@ -177,7 +174,7 @@
           <div class="form-group">
             <label for="cfg-password" class="form-label" data-i18n="opt_password">Router Password</label>
             <div class="input-password-wrapper">
-              <input type="password" id="cfg-password" class="form-input mono" placeholder="•••••••••••••" value="SKdigital8008@">
+              <input type="password" id="cfg-password" class="form-input mono" placeholder="Enter router admin password" value="">
               <button id="btn-toggle-cfg-pass" class="btn-input-icon" type="button" title="Show / Hide Password">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -187,9 +184,21 @@
             </div>
           </div>
 
+          <p class="form-hint" data-i18n="opt_password_note">Encrypted with AES-GCM at rest. The key lives in memory for this browser session only, so after a browser restart re-enter the password once to re-enable auto-fill. Use a password dedicated to the router admin panel.</p>
+
+          <div class="form-actions-inline">
+            <button id="btn-clear-router-pass" class="btn btn-secondary" type="button" data-i18n="btn_clear_saved_password">Clear Saved Password</button>
+          </div>
+
           <div class="form-check">
             <input type="checkbox" id="cfg-autofill-enabled" class="form-checkbox" checked>
             <label for="cfg-autofill-enabled" class="check-label" data-i18n="opt_autofill_enabled">Enable Automatic Credential Injection</label>
+          </div>
+
+          <div class="form-check">
+            <input type="checkbox" id="cfg-hud-transparent" class="form-checkbox" checked>
+            <label for="cfg-hud-transparent" class="check-label" data-i18n="opt_hud_transparent">Transparent HUD badge (see-through)</label>
+            <span class="form-hint" data-i18n="opt_hud_transparent_hint">Applies instantly to the router badge and the Speedtest / Fast.com badge.</span>
           </div>
         </section>
 
@@ -327,6 +336,11 @@
           <div class="form-check" style="margin-top: 10px;">
             <input type="checkbox" id="cfg-handover-notifs" class="form-checkbox" checked>
             <label for="cfg-handover-notifs" class="check-label" data-i18n="opt_handover_notifications">Show Desktop Notifications on Tower Handover / PCI Switch</label>
+          </div>
+
+          <div class="form-actions-inline" style="margin-top: 14px;">
+            <button id="btn-test-notification" class="btn btn-secondary" type="button" data-i18n="btn_test_notification">Send Test Notification</button>
+            <span id="test-notification-status" class="test-status mono"></span>
           </div>
         </section>
       </div>

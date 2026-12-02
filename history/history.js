@@ -1514,12 +1514,10 @@ AI Prompt: Analyze these network metrics, speedtest results, and bufferbloat que
   async function executeClearData() {
     closeClearModal();
     try {
-      await chrome.storage.local.set({
-        netpulse_history: [],
-        netpulse_rf_timeline: []
-      });
+      const clearResult = await chrome.runtime.sendMessage({ type: 'HISTORY_CLEAR' });
+      await chrome.storage.local.set({ netpulse_rf_timeline: [] });
 
-      rawSpeedtestHistory = [];
+      rawSpeedtestHistory = (clearResult && clearResult.history) || [];
       rawRfTimeline = [];
       allHourlyBuckets = [];
       filteredHourlyBuckets = [];
@@ -1585,10 +1583,13 @@ AI Prompt: Analyze these network metrics, speedtest results, and bufferbloat que
         return ts < startTs || ts > endTs;
       });
 
-      await chrome.storage.local.set({
-        netpulse_history: rawSpeedtestHistory,
-        netpulse_rf_timeline: rawRfTimeline
+      const historyResult = await chrome.runtime.sendMessage({
+        type: 'HISTORY_DELETE_RANGE',
+        startTs,
+        endTs
       });
+      rawSpeedtestHistory = (historyResult && historyResult.history) || rawSpeedtestHistory;
+      await chrome.storage.local.set({ netpulse_rf_timeline: rawRfTimeline });
 
       buildHourlyBuckets();
       applyFilters();

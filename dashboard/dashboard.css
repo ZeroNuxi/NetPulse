@@ -861,6 +861,18 @@ body {
   vertical-align: middle;
 }
 
+.band-cell-row {
+  cursor: pointer;
+}
+
+.band-cell-row.is-active td {
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.band-cell-row.is-active td:first-child {
+  box-shadow: inset 2px 0 0 #10b981;
+}
+
 .data-table tbody tr:hover {
   background-color: var(--bg-card-hover);
 }

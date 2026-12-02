@@ -3,6 +3,176 @@
  * Handles lifecycle, badge updates, storage synchronization, and tab navigation.
  */
 
+// Serialized history store: one writer for every netpulse_history mutation.
+importScripts('shared/history_store.js');
+// Credential encryption: AES-GCM key lives in session storage (memory only).
+importScripts('shared/credentials.js');
+// Host classification for navigation injection.
+importScripts('shared/hosts.js');
+
+const historyStore = self.NetPulseHistoryStore.createHistoryStore({
+  get: (key) => chrome.storage.local.get(key),
+  set: (items) => chrome.storage.local.set(items)
+});
+
+// The key is random per browser session and never written to local storage.
+// After a browser restart it is gone, so auto-fill stays off until the user
+// re-enters the password once in Settings.
+async function getSessionKey() {
+  try {
+    const stored = await chrome.storage.session.get('netpulse_session_key');
+    if (stored.netpulse_session_key) return stored.netpulse_session_key;
+    const key = await self.NetPulseCredentials.generateKey();
+    await chrome.storage.session.set({ netpulse_session_key: key });
+    return key;
+  } catch (error) {
+    console.warn('[NetPulse Background] Session key unavailable:', error);
+    return null;
+  }
+}
+
+async function readCredentials() {
+  const key = await getSessionKey();
+  if (!key) return { status: 'ok', locked: true, username: '', password: '' };
+
+  const stored = await chrome.storage.local.get('netpulse_credentials');
+  const plain = await self.NetPulseCredentials.decrypt(stored.netpulse_credentials, key);
+  if (!plain) return { status: 'ok', locked: false, username: '', password: '' };
+
+  return {
+    status: 'ok',
+    locked: false,
+    username: plain.username || '',
+    password: plain.password || ''
+  };
+}
+
+async function saveCredentials(payload = {}) {
+  const key = await getSessionKey();
+  if (!key) return { status: 'error', message: 'Session key unavailable' };
+
+  const current = await readCredentials();
+  const username = String(payload.username || current.username || 'admin').trim() || 'admin';
+  const password = payload.password === undefined
+    ? String(current.password || '')
+    : String(payload.password || '');
+
+  if (!password) {
+    await chrome.storage.local.remove('netpulse_credentials');
+  } else {
+    const encrypted = await self.NetPulseCredentials.encrypt({ username, password }, key);
+    await chrome.storage.local.set({ netpulse_credentials: encrypted });
+  }
+
+  // Strip the plaintext password from settings and keep only the username.
+  const storedSettings = await chrome.storage.local.get('netpulse_settings');
+  const settings = storedSettings.netpulse_settings || {};
+  const clean = Object.assign({}, settings, { routerUsername: username });
+  delete clean.routerPassword;
+  await chrome.storage.local.set({ netpulse_settings: clean });
+
+  return { status: 'ok', username, hasPassword: !!password };
+}
+
+async function clearCredentials() {
+  await chrome.storage.local.remove(['netpulse_credentials', 'netpulse_router_creds']);
+  return { status: 'ok' };
+}
+
+// One-time migration: move any legacy plaintext credential into the vault.
+async function migratePlaintextCredentials() {
+  try {
+    const stored = await chrome.storage.local.get([
+      'netpulse_settings',
+      'netpulse_router_creds',
+      'netpulse_credentials'
+    ]);
+    const settings = stored.netpulse_settings || {};
+    const legacy = stored.netpulse_router_creds || {};
+    const password = settings.routerPassword || legacy.pass || '';
+    if (!password) return;
+
+    await saveCredentials({
+      username: settings.routerUsername || legacy.user || 'admin',
+      password
+    });
+    await chrome.storage.local.remove('netpulse_router_creds');
+    console.log('[NetPulse Background] Plaintext credentials migrated to the encrypted vault.');
+  } catch (error) {
+    console.warn('[NetPulse Background] Credential migration failed:', error);
+  }
+}
+
+migratePlaintextCredentials();
+
+// ---------------------------------------------------------------------------
+// Optional site access. Nothing is granted at install. After the user grants
+// access in Settings, the background injects the scrapers on navigation.
+// ---------------------------------------------------------------------------
+const SITE_ORIGINS = ['http://*/*', 'https://*/*'];
+
+const ROUTER_SCRIPTS = [
+  'shared/evaluator.js',
+  'shared/hosts.js',
+  'adapters/registry.js',
+  'adapters/zyxel.js',
+  'adapters/huawei.js',
+  'adapters/zte.js',
+  'scripts/router_scraper.js'
+];
+
+const SPEEDTEST_SCRIPTS = [
+  'shared/evaluator.js',
+  'scripts/speedtest_scraper.js'
+];
+
+async function hasSiteAccess() {
+  try {
+    return await chrome.permissions.contains({ origins: SITE_ORIGINS });
+  } catch (error) {
+    return false;
+  }
+}
+
+async function injectContentScripts(tabId, url) {
+  if (!url || !/^https?:/i.test(url)) return;
+  if (!(await hasSiteAccess())) return;
+
+  let hostname = '';
+  try {
+    hostname = new URL(url).hostname;
+  } catch (error) {
+    return;
+  }
+
+  const hosts = self.NetPulseHosts;
+  if (!hosts) return;
+
+  let files = null;
+  if (hosts.isSpeedtestHost(hostname)) {
+    files = SPEEDTEST_SCRIPTS;
+  } else if (hosts.isRouterHost(hostname)) {
+    files = ROUTER_SCRIPTS;
+  }
+  if (!files) return;
+
+  for (const file of files) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId, allFrames: file === 'scripts/router_scraper.js' },
+        files: [file]
+      });
+    } catch (error) {
+      // Restricted page or tab already closed; the next navigation retries.
+    }
+  }
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete') return;
+  injectContentScripts(tabId, tab && tab.url);
+});
+
 // Initialize storage defaults on installation
 chrome.runtime.onInstalled.addListener(async (details) => {
   const existing = await chrome.storage.local.get(['netpulse_history', 'netpulse_settings', 'netpulse_router_latest']);
@@ -11,13 +181,8 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (!existing.netpulse_history) {
     updates.netpulse_history = [];
   }
-  if (!existing.netpulse_settings) {
-    updates.netpulse_settings = {
-      routerUrl: 'http://192.168.1.1',
-      autoSyncIntervalSec: 15,
-      notificationsEnabled: true
-    };
-  }
+  // Settings defaults live in one place: DEFAULT_SETTINGS in options/options.js.
+  // Do not seed a second copy here; it silently drifts from the options schema.
   if (!existing.netpulse_router_latest) {
     // Initial empty state
     updates.netpulse_router_latest = {
@@ -115,7 +280,7 @@ async function handleHandoverCheck(newMetrics) {
 
       // Dispatch non-intrusive Chrome notification if enabled
       const settings = storage.netpulse_settings || {};
-      const isNotificationEnabled = settings.handoverNotificationsEnabled !== false && settings.notificationsEnabled !== false;
+      const isNotificationEnabled = settings.handoverNotificationsEnabled !== false && settings.desktopNotifications !== false;
 
       if (isNotificationEnabled && chrome.notifications) {
         const isAr = (storage.netpulse_lang === 'ar');
@@ -145,6 +310,87 @@ async function handleHandoverCheck(newMetrics) {
   if (newCellId) lastKnownCellId = newCellId;
 }
 
+// Low-signal alert engine: fires when a metric crosses below the threshold set in
+// Settings, re-arms after recovery, and rate-limits a sustained breach.
+const ALERT_COOLDOWN_MS = 15 * 60 * 1000;
+
+async function checkThresholdAlerts(metrics) {
+  if (!metrics) return;
+
+  try {
+    const storage = await chrome.storage.local.get([
+      'netpulse_settings',
+      'netpulse_alert_state',
+      'netpulse_lang'
+    ]);
+    const settings = storage.netpulse_settings || {};
+
+    // Master switch in Settings; also covers the handover notification.
+    if (settings.desktopNotifications === false) return;
+    if (!chrome.notifications) return;
+
+    const rules = [
+      { key: 'rsrp', label: 'RSRP', unit: 'dBm', value: metrics.rsrp, threshold: Number(settings.alertThresholdRsrp) },
+      { key: 'sinr', label: 'SINR', unit: 'dB', value: metrics.sinr, threshold: Number(settings.alertThresholdSinr) },
+      { key: 'rsrq', label: 'RSRQ', unit: 'dB', value: metrics.rsrq, threshold: Number(settings.alertThresholdRsrq) }
+    ].filter(r => r.value !== null && r.value !== undefined && !isNaN(r.value) && !isNaN(r.threshold));
+
+    if (rules.length === 0) return;
+
+    const state = Object.assign({}, storage.netpulse_alert_state);
+    const now = Date.now();
+    const breached = [];
+    let stateChanged = false;
+
+    for (const rule of rules) {
+      const isBelow = Number(rule.value) < rule.threshold;
+      const lastFired = Number(state[rule.key]) || 0;
+
+      if (!isBelow) {
+        // Recovery clears the latch, so the next dip alerts immediately.
+        if (state[rule.key]) {
+          delete state[rule.key];
+          stateChanged = true;
+        }
+        continue;
+      }
+
+      if (now - lastFired < ALERT_COOLDOWN_MS) continue;
+
+      state[rule.key] = now;
+      stateChanged = true;
+      breached.push(rule);
+    }
+
+    if (stateChanged) {
+      await chrome.storage.local.set({ netpulse_alert_state: state });
+    }
+
+    if (breached.length === 0) return;
+
+    const isAr = storage.netpulse_lang === 'ar';
+    const details = breached
+      .map(r => `${r.label} ${r.value} ${r.unit} (${isAr ? 'الحد' : 'threshold'} ${r.threshold} ${r.unit})`)
+      .join(isAr ? '، ' : ', ');
+
+    chrome.notifications.create(`netpulse_signal_alert_${now}`, {
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title: isAr ? 'NetPulse: تنبيه ضعف الإشارة' : 'NetPulse: Weak Signal Alert',
+      message: isAr
+        ? `انخفضت مؤشرات الإشارة عن الحد المحدد: ${details}.`
+        : `Signal dropped below the configured threshold: ${details}.`,
+      priority: 1
+    }, () => {
+      if (chrome.runtime.lastError) {
+        // Ignore creation errors when notifications are blocked
+      }
+    });
+  } catch (e) {
+    console.warn('[NetPulse Background] Threshold alert check failed:', e);
+  }
+}
+
 // Listen for storage changes to synchronize badge and monitor tower handovers
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === 'local' && changes.netpulse_router_latest) {
@@ -152,6 +398,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     if (latest && latest.metrics) {
       updateBadge(latest.metrics);
       handleHandoverCheck(latest.metrics);
+      checkThresholdAlerts(latest.metrics);
     } else {
       updateBadge(null);
     }
@@ -208,14 +455,59 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.type === 'CAPTURE_ACTIVE_TAB') {
-    chrome.tabs.captureVisibleTab(null, { format: 'png' }, (dataUrl) => {
-      if (chrome.runtime.lastError) {
-        sendResponse({ status: 'error', message: chrome.runtime.lastError.message });
-      } else {
-        sendResponse({ status: 'ok', dataUrl: dataUrl });
-      }
-    });
+  if (message.type === 'GET_CREDENTIALS') {
+    readCredentials()
+      .then((credentials) => sendResponse(credentials))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'SAVE_CREDENTIALS') {
+    saveCredentials(message)
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'CLEAR_CREDENTIALS') {
+    clearCredentials()
+      .then((result) => sendResponse(result))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'HISTORY_APPEND') {
+    historyStore.append(message.entry)
+      .then((history) => sendResponse({ status: 'ok', history }))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'HISTORY_DELETE') {
+    historyStore.remove(message.ids || message.id)
+      .then((history) => sendResponse({ status: 'ok', history }))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'HISTORY_DELETE_RANGE') {
+    historyStore.removeRange(message.startTs, message.endTs)
+      .then((history) => sendResponse({ status: 'ok', history }))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'HISTORY_MERGE') {
+    historyStore.merge(message.ids, message.entry)
+      .then((history) => sendResponse({ status: 'ok', history }))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
+    return true;
+  }
+
+  if (message.type === 'HISTORY_CLEAR') {
+    historyStore.clear()
+      .then((history) => sendResponse({ status: 'ok', history }))
+      .catch((err) => sendResponse({ status: 'error', message: String(err && err.message || err) }));
     return true;
   }
 

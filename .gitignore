@@ -1,0 +1,5 @@
+node_modules/
+*.log
+tests/browser/*.png
+test-results/
+playwright-report/

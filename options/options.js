@@ -11,9 +11,7 @@
 
   const DEFAULT_SETTINGS = {
     gatewayIp: '192.168.1.1',
-    routerModel: 'zyxel_nr5103e',
     routerUsername: 'admin',
-    routerPassword: 'SKdigital8008@',
     autofillEnabled: true,
     pollingRate: 5,
     autoCaptureSpeedtest: true,
@@ -23,7 +21,8 @@
     alertThresholdSinr: 3,
     alertThresholdRsrq: -15,
     desktopNotifications: true,
-    handoverNotificationsEnabled: true
+    handoverNotificationsEnabled: true,
+    hudTransparent: true
   };
 
   let currentSettings = Object.assign({}, DEFAULT_SETTINGS);
@@ -32,7 +31,6 @@
 
   // DOM Elements
   const inputGatewayIp = document.getElementById('cfg-gateway-ip');
-  const selectRouterModel = document.getElementById('cfg-router-model');
   const inputUsername = document.getElementById('cfg-username');
   const inputPassword = document.getElementById('cfg-password');
   const checkAutofill = document.getElementById('cfg-autofill-enabled');
@@ -47,10 +45,70 @@
   const badgeRsrq = document.getElementById('rsrq-threshold-val');
   const checkDesktopNotifs = document.getElementById('cfg-desktop-notifs');
   const checkHandoverNotifs = document.getElementById('cfg-handover-notifs');
+  const btnTestNotification = document.getElementById('btn-test-notification');
+  const testNotificationStatus = document.getElementById('test-notification-status');
+  const checkHudTransparent = document.getElementById('cfg-hud-transparent');
 
   const btnTogglePass = document.getElementById('btn-toggle-cfg-pass');
+  const btnClearRouterPass = document.getElementById('btn-clear-router-pass');
   const btnTestGateway = document.getElementById('btn-test-gateway');
   const gatewayStatus = document.getElementById('gateway-test-status');
+  const btnGrantSiteAccess = document.getElementById('btn-grant-site-access');
+  const btnRevokeSiteAccess = document.getElementById('btn-revoke-site-access');
+  const siteAccessStatus = document.getElementById('site-access-status');
+
+  const SITE_ORIGINS = [
+    'http://*/*',
+    'https://*/*',
+    '*://*.speedtest.net/*',
+    '*://speedtest.net/*',
+    'https://fast.com/*',
+    'https://*.fast.com/*'
+  ];
+
+  /**
+   * Optional host access: nothing is granted at install. The background only
+   * injects the scrapers after this grant.
+   */
+  async function refreshSiteAccess() {
+    if (!siteAccessStatus) return;
+    const i18n = window.NetPulseI18n;
+    if (!chrome.permissions) {
+      siteAccessStatus.textContent = 'Site permissions API unavailable.';
+      return;
+    }
+
+    try {
+      const granted = await chrome.permissions.contains({ origins: SITE_ORIGINS });
+      siteAccessStatus.textContent = granted
+        ? (i18n ? i18n.t('site_access_granted', currentLang) : 'Site access granted. Reload an open router tab to auto-fill it.')
+        : (i18n ? i18n.t('site_access_denied', currentLang) : 'Site access not granted. Auto-fill and automatic capture stay off.');
+    } catch (err) {
+      siteAccessStatus.textContent = i18n ? i18n.t('site_access_denied', currentLang) : 'Site access not granted.';
+    }
+  }
+
+  if (btnGrantSiteAccess) {
+    btnGrantSiteAccess.addEventListener('click', async () => {
+      try {
+        await chrome.permissions.request({ origins: SITE_ORIGINS });
+      } catch (err) {
+        console.warn('[NetPulse] Site access request failed:', err);
+      }
+      await refreshSiteAccess();
+    });
+  }
+
+  if (btnRevokeSiteAccess) {
+    btnRevokeSiteAccess.addEventListener('click', async () => {
+      try {
+        await chrome.permissions.remove({ origins: SITE_ORIGINS });
+      } catch (err) {
+        console.warn('[NetPulse] Site access revoke failed:', err);
+      }
+      await refreshSiteAccess();
+    });
+  }
 
   const btnSave = document.getElementById('btn-save-settings');
   const btnReset = document.getElementById('btn-reset-defaults');
@@ -89,6 +147,17 @@
       applyTheme(currentTheme);
       applyLanguage(currentLang);
       populateForm(currentSettings);
+
+      // The password never loads from storage: only ciphertext exists there.
+      chrome.runtime.sendMessage({ type: 'GET_CREDENTIALS' }, (creds) => {
+        if (!creds || !inputPassword) return;
+        const t = window.NetPulseI18n ? (key) => window.NetPulseI18n.t(key, currentLang) : null;
+        if (creds.password) {
+          inputPassword.placeholder = t ? t('opt_password_saved_placeholder') : 'Saved (encrypted). Leave blank to keep.';
+        } else if (creds.locked) {
+          inputPassword.placeholder = t ? t('opt_password_locked_placeholder') : 'Locked. Enter the password again to re-enable auto-fill.';
+        }
+      });
     } catch (err) {
       console.error('[NetPulse] Failed to load settings:', err);
       populateForm(DEFAULT_SETTINGS);
@@ -100,9 +169,8 @@
    */
   function populateForm(cfg) {
     if (inputGatewayIp) inputGatewayIp.value = cfg.gatewayIp || '192.168.1.1';
-    if (selectRouterModel) selectRouterModel.value = cfg.routerModel || 'zyxel_nr5103e';
     if (inputUsername) inputUsername.value = cfg.routerUsername || 'admin';
-    if (inputPassword) inputPassword.value = cfg.routerPassword || 'SKdigital8008@';
+    if (inputPassword) inputPassword.value = '';
     if (checkAutofill) checkAutofill.checked = cfg.autofillEnabled !== false;
 
     // Polling rate radio
@@ -129,6 +197,7 @@
 
     if (checkDesktopNotifs) checkDesktopNotifs.checked = cfg.desktopNotifications !== false;
     if (checkHandoverNotifs) checkHandoverNotifs.checked = cfg.handoverNotificationsEnabled !== false;
+    if (checkHudTransparent) checkHudTransparent.checked = cfg.hudTransparent !== false;
   }
 
   /**
@@ -138,9 +207,7 @@
     const selectedRadio = document.querySelector('input[name="pollingRate"]:checked');
     return {
       gatewayIp: (inputGatewayIp.value || '192.168.1.1').trim(),
-      routerModel: selectRouterModel.value,
       routerUsername: (inputUsername.value || 'admin').trim(),
-      routerPassword: inputPassword.value || '',
       autofillEnabled: checkAutofill.checked,
       pollingRate: selectedRadio ? parseInt(selectedRadio.value, 10) : 5,
       autoCaptureSpeedtest: checkSpeedtest.checked,
@@ -150,7 +217,8 @@
       alertThresholdSinr: parseInt(sliderSinr.value, 10),
       alertThresholdRsrq: parseInt(sliderRsrq.value, 10),
       desktopNotifications: checkDesktopNotifs.checked,
-      handoverNotificationsEnabled: checkHandoverNotifs ? checkHandoverNotifs.checked : true
+      handoverNotificationsEnabled: checkHandoverNotifs ? checkHandoverNotifs.checked : true,
+      hudTransparent: checkHudTransparent ? checkHudTransparent.checked : true
     };
   }
 
@@ -160,8 +228,26 @@
   async function saveSettings() {
     try {
       const newSettings = collectForm();
+      const typedPassword = inputPassword ? inputPassword.value : '';
+      const credResult = await chrome.runtime.sendMessage({
+        type: 'SAVE_CREDENTIALS',
+        username: newSettings.routerUsername,
+        password: typedPassword === '' ? undefined : typedPassword
+      });
+      if (!credResult || credResult.status !== 'ok') {
+        throw new Error(credResult && credResult.message ? credResult.message : 'Credential save failed');
+      }
+
       await chrome.storage.local.set({ netpulse_settings: newSettings });
       currentSettings = newSettings;
+
+      if (inputPassword) {
+        inputPassword.value = '';
+        const i18n = window.NetPulseI18n;
+        inputPassword.placeholder = credResult.hasPassword
+          ? (i18n ? i18n.t('opt_password_saved_placeholder', currentLang) : 'Saved (encrypted). Leave blank to keep.')
+          : 'Enter router admin password';
+      }
       const i18n = window.NetPulseI18n;
       const msg = i18n ? i18n.t('toast_settings_saved', currentLang) : 'Configuration successfully saved and applied.';
       showToast(msg);
@@ -282,6 +368,51 @@
   if (btnExport) btnExport.addEventListener('click', exportSettings);
   if (btnTestGateway) btnTestGateway.addEventListener('click', testGateway);
 
+  if (btnTestNotification) {
+    btnTestNotification.addEventListener('click', () => {
+      if (!chrome.notifications) {
+        if (testNotificationStatus) testNotificationStatus.textContent = 'Notifications API unavailable.';
+        return;
+      }
+
+      const i18n = window.NetPulseI18n;
+      chrome.notifications.create(`netpulse_test_${Date.now()}`, {
+        type: 'basic',
+        iconUrl: 'icons/icon128.png',
+        title: i18n ? i18n.t('notif_test_title', currentLang) : 'NetPulse: Test Notification',
+        message: i18n ? i18n.t('notif_test_body', currentLang) : 'Threshold and handover alerts will appear here.',
+        priority: 1
+      }, () => {
+        if (chrome.runtime.lastError) {
+          if (testNotificationStatus) testNotificationStatus.textContent = chrome.runtime.lastError.message || 'Notification blocked.';
+        } else if (testNotificationStatus) {
+          testNotificationStatus.textContent = currentLang === 'ar' ? 'تم إرسال الإشعار.' : 'Test notification sent.';
+        }
+      });
+    });
+  }
+
+  if (btnClearRouterPass) {
+    btnClearRouterPass.addEventListener('click', async () => {
+      try {
+        const next = Object.assign({}, currentSettings);
+        await chrome.runtime.sendMessage({ type: 'CLEAR_CREDENTIALS' });
+        await chrome.storage.local.set({ netpulse_settings: next });
+        await chrome.storage.local.remove('netpulse_router_creds');
+        currentSettings = next;
+        if (inputPassword) {
+          inputPassword.value = '';
+          inputPassword.placeholder = 'Enter router admin password';
+        }
+        showToast(currentLang === 'ar'
+          ? 'تم مسح كلمة المرور المحفوظة. أدخلها مرة أخرى عند الحاجة.'
+          : 'Saved router password cleared. Enter it again when you need auto-fill.');
+      } catch (err) {
+        console.error('[NetPulse] Failed to clear saved password:', err);
+      }
+    });
+  }
+
   // Theme button
   if (btnThemeToggle) {
     btnThemeToggle.addEventListener('click', async () => {
@@ -302,4 +433,5 @@
 
   // Init
   loadSettings();
+  refreshSiteAccess();
 })();

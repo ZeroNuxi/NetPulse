@@ -102,14 +102,18 @@ document.addEventListener('DOMContentLoaded', () => {
   function applyTheme(theme) {
     currentTheme = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', currentTheme);
-    popupThemeIcon.innerHTML = currentTheme === 'light' ? MOON_SVG : SUN_SVG;
+    if (popupThemeIcon) {
+      popupThemeIcon.innerHTML = currentTheme === 'light' ? MOON_SVG : SUN_SVG;
+    }
   }
 
-  btnPopupTheme.addEventListener('click', () => {
-    const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
-    applyTheme(nextTheme);
-    chrome.storage.local.set({ netpulse_theme: nextTheme });
-  });
+  if (btnPopupTheme) {
+    btnPopupTheme.addEventListener('click', () => {
+      const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
+      applyTheme(nextTheme);
+      chrome.storage.local.set({ netpulse_theme: nextTheme });
+    });
+  }
 
   function applyLanguage(lang) {
     currentLang = lang === 'ar' ? 'ar' : 'en';
@@ -367,7 +371,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         await chrome.scripting.executeScript({
           target: { tabId: activeTab.id, allFrames: true },
-          files: ['shared/evaluator.js', 'scripts/router_scraper.js']
+          files: ['shared/evaluator.js', 'shared/hosts.js', 'adapters/registry.js', 'adapters/zyxel.js', 'adapters/huawei.js', 'adapters/zte.js', 'scripts/router_scraper.js']
         });
       } catch (err) {}
 
@@ -464,7 +468,7 @@ document.addEventListener('DOMContentLoaded', () => {
           try {
             await chrome.scripting.executeScript({
               target: { tabId: targetTab.id, allFrames: true },
-              files: ['shared/evaluator.js', 'scripts/router_scraper.js']
+              files: ['shared/evaluator.js', 'shared/hosts.js', 'adapters/registry.js', 'adapters/zyxel.js', 'adapters/huawei.js', 'adapters/zte.js', 'scripts/router_scraper.js']
             });
             await chrome.scripting.executeScript({
               target: { tabId: targetTab.id, allFrames: true },

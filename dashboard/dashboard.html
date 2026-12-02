@@ -64,7 +64,7 @@
           </svg>
           <span data-i18n="nav_options">Settings &amp; Gateway</span>
         </a>
-        <a href="../speedtest/speedtest.html" class="nav-link nav-link-icon-only" title="NetPulse Mini Speedtest" data-i18n-title="nav_speedtest">
+        <a href="../speedtest/speedtest.html" class="nav-link nav-link-icon-only" title="NetPulse Throughput Probe" data-i18n-title="nav_speedtest">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 14l3-3"></path>
             <path d="M3.34 17a10 10 0 1 1 17.32 0"></path>
@@ -667,6 +667,49 @@
         </div>
       </section>
 
+      <!-- Section: Band & Cell Performance Ranking -->
+      <section class="dashboard-section">
+        <div class="panel-card">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0"></path>
+                <path d="M1.42 9a16 16 0 0 1 21.16 0"></path>
+                <path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path>
+                <line x1="12" y1="20" x2="12.01" y2="20"></line>
+              </svg>
+              <div>
+                <h3 class="panel-heading" data-i18n="band_cell_title">Band &amp; Cell Performance Ranking</h3>
+                <span class="panel-sub" data-i18n="band_cell_desc" style="font-size: 11px; color: var(--text-muted);">Average throughput per band and physical cell, from runs paired with router telemetry.</span>
+              </div>
+            </div>
+            <span id="band-cell-count" class="count-badge mono">0 groups</span>
+          </div>
+
+          <div style="overflow-x: auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="bc_col_band">BAND</th>
+                  <th data-i18n="bc_col_cell">PCI</th>
+                  <th data-i18n="bc_col_runs">RUNS</th>
+                  <th data-i18n="bc_col_down">AVG DOWN</th>
+                  <th data-i18n="bc_col_up">AVG UP</th>
+                  <th data-i18n="bc_col_ping">AVG PING</th>
+                </tr>
+              </thead>
+              <tbody id="band-cell-tbody">
+                <tr>
+                  <td colspan="6" class="mono" style="color: var(--text-muted);">
+                    <span data-i18n="bc_empty">No paired runs yet. Run a Throughput Probe or a Speedtest with the router tab open.</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
       <!-- Section: Speedtest & Network History Log Table -->
       <section class="dashboard-section">
         <div class="section-header">
@@ -928,7 +971,7 @@
               <span class="cred-label" data-i18n="portal_user_label">Username</span>
               <div class="cred-value-wrap">
                 <code class="cred-value font-mono" id="cred-display-user">admin</code>
-                <button class="btn-copy-cred" type="button" data-copy="admin" title="Copy username">
+                <button class="btn-copy-cred" type="button" data-copy-source="user" title="Copy username">
                   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -947,7 +990,7 @@
                     <circle cx="12" cy="12" r="3"></circle>
                   </svg>
                 </button>
-                <button class="btn-copy-cred" type="button" data-copy="SKdigital8008@" title="Copy password">
+                <button class="btn-copy-cred" type="button" data-copy-source="pass" title="Copy password">
                   <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
                     <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>

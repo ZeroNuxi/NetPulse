@@ -1148,6 +1148,62 @@
   }
 
   /**
+   * Groups paired history runs by band and physical cell, then ranks them by
+   * average download throughput. Pure data, no DOM, so it is unit tested.
+   */
+  function aggregateByBandAndCell(history) {
+    const list = Array.isArray(history) ? history : [];
+    const groups = new Map();
+
+    list.forEach((entry) => {
+      const st = entry && entry.speedtest ? entry.speedtest : null;
+      const rf = entry && entry.router ? entry.router : null;
+      if (!st || !rf) return;
+
+      const dl = Number(st.downloadMbps);
+      if (!isFinite(dl) || dl <= 0) return;
+
+      const band = rf.band ? String(rf.band).toUpperCase() : 'Unknown';
+      const pci = (rf.pci !== null && rf.pci !== undefined && rf.pci !== '') ? String(rf.pci) : null;
+      const key = band + '|' + (pci || '');
+
+      let group = groups.get(key);
+      if (!group) {
+        group = { band, pci, runs: 0, dl: 0, ul: 0, ulRuns: 0, ping: 0, pingRuns: 0 };
+        groups.set(key, group);
+      }
+
+      group.runs += 1;
+      group.dl += dl;
+
+      const ul = Number(st.uploadMbps);
+      if (isFinite(ul) && ul > 0) {
+        group.ul += ul;
+        group.ulRuns += 1;
+      }
+
+      const ping = Number(st.pingMs);
+      if (isFinite(ping) && ping > 0) {
+        group.ping += ping;
+        group.pingRuns += 1;
+      }
+    });
+
+    const round1 = (n) => Math.round(n * 10) / 10;
+
+    return Array.from(groups.values())
+      .map((g) => ({
+        band: g.band,
+        pci: g.pci,
+        runs: g.runs,
+        avgDownloadMbps: round1(g.dl / g.runs),
+        avgUploadMbps: g.ulRuns ? round1(g.ul / g.ulRuns) : null,
+        avgPingMs: g.pingRuns ? round1(g.ping / g.pingRuns) : null
+      }))
+      .sort((a, b) => b.avgDownloadMbps - a.avgDownloadMbps);
+  }
+
+  /**
    * Helper to trigger immediate browser download of the diagnostic card canvas
    */
   function downloadDiagnosticCardPng(options = {}) {
@@ -1180,7 +1236,8 @@
     downloadDiagnosticCardPng,
     evaluateBufferbloat,
     calculateCSI,
-    calculateHouseholdHeadroom
+    calculateHouseholdHeadroom,
+    aggregateByBandAndCell
   };
 });
 

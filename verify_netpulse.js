@@ -39,9 +39,32 @@ assert(manifest.permissions.includes('tabs'), 'Permissions include tabs');
 assert(manifest.permissions.includes('storage'), 'Permissions include storage');
 
 // Check host permissions
-assert(manifest.host_permissions.includes('<all_urls>') || manifest.host_permissions.some(h => h.includes('192.168')), 'Host permissions cover 192.168 router subnets');
-assert(manifest.host_permissions.includes('<all_urls>') || manifest.host_permissions.some(h => h.includes('speedtest.net')), 'Host permissions include speedtest.net');
-assert(manifest.host_permissions.includes('<all_urls>') || manifest.host_permissions.some(h => h.includes('fast.com')), 'Host permissions include fast.com');
+assert(!JSON.stringify(manifest).includes('<all_urls>'), 'Manifest requests no all-urls host access');
+const backgroundManifestSource = fs.readFileSync(path.join(ROOT_DIR, 'background.js'), 'utf8');
+assert(backgroundManifestSource.indexOf("'adapters/registry.js'") !== -1 &&
+  backgroundManifestSource.indexOf("'adapters/registry.js'") < backgroundManifestSource.indexOf("'scripts/router_scraper.js'"), 'Background injection loads the adapter registry before the scraper');
+assert(
+  ['registry', 'zyxel', 'huawei', 'zte'].every(name => fs.existsSync(path.join(ROOT_DIR, 'adapters', name + '.js'))),
+  'Adapter modules exist for registry, Zyxel, Huawei and ZTE'
+);
+assert(
+  fs.existsSync(path.join(ROOT_DIR, 'tests/adapters.test.js')) &&
+  fs.existsSync(path.join(ROOT_DIR, 'tests/fixtures/zyxel.html')),
+  'Adapter extraction tests and fixtures are present'
+);
+function isValidChromeMatchPattern(pattern) {
+  const parsed = /^(\*|https?):\/\/([^/]*)\/(.*)$/.exec(pattern);
+  if (!parsed) return false;
+  const host = parsed[2];
+  return host === '*' || host.startsWith('*.') || !host.includes('*');
+}
+assert(Array.isArray(manifest.optional_host_permissions) && manifest.optional_host_permissions.every(isValidChromeMatchPattern), 'Optional host permission patterns are valid Chrome patterns');
+assert(!manifest.host_permissions && !manifest.content_scripts, 'No host access is granted at install');
+assert(manifest.optional_host_permissions.some(h => h.includes('speedtest.net')), 'Optional access includes speedtest.net');
+assert(manifest.optional_host_permissions.some(h => h.includes('fast.com')), 'Optional access includes fast.com');
+assert(backgroundManifestSource.includes('chrome.permissions.contains') && backgroundManifestSource.includes('chrome.tabs.onUpdated'), 'Background injects scrapers only after access is granted');
+assert(fs.existsSync(path.join(ROOT_DIR, 'shared/hosts.js')) && fs.existsSync(path.join(ROOT_DIR, 'tests/hosts.test.js')), 'Host classification is shared and tested');
+assert(fs.readFileSync(path.join(ROOT_DIR, 'options/options.js'), 'utf8').includes('btn-grant-site-access'), 'Settings offers the optional access grant');
 
 // 2. Check File Existence
 const requiredFiles = [
@@ -146,6 +169,69 @@ assert(I18n.t('portal_autofill_badge', 'en') === 'Auto-Fill Active', 'EN transla
 assert(I18n.t('portal_autofill_badge', 'ar') === 'التعبئة التلقائية مفعلة', 'AR translation for portal_autofill_badge is "التعبئة التلقائية مفعلة"');
 
 // 5. Portals Modal & Auto-fill Verification
+const bgAlertCode = fs.readFileSync(path.join(ROOT_DIR, 'background.js'), 'utf8');
+const optsHtmlAlert = fs.readFileSync(path.join(ROOT_DIR, 'options/options.html'), 'utf8');
+const optsJsAlert = fs.readFileSync(path.join(ROOT_DIR, 'options/options.js'), 'utf8');
+assert(
+  bgAlertCode.includes('checkThresholdAlerts') &&
+  bgAlertCode.includes('alertThresholdRsrp') &&
+  bgAlertCode.includes('alertThresholdSinr') &&
+  bgAlertCode.includes('alertThresholdRsrq'),
+  'background enforces the RSRP / SINR / RSRQ alert thresholds'
+);
+assert(
+  bgAlertCode.includes('settings.desktopNotifications === false'),
+  'the desktop notifications switch gates background alerts'
+);
+assert(
+  !bgAlertCode.includes('notificationsEnabled') &&
+  !bgAlertCode.includes('autoSyncIntervalSec'),
+  'background carries no dead settings keys'
+);
+assert(
+  !optsHtmlAlert.includes('cfg-router-model') &&
+  !optsJsAlert.includes('routerModel'),
+  'the inert router model selector is gone from Settings'
+);
+
+const evaluatorSource = fs.readFileSync(path.join(ROOT_DIR, 'shared/evaluator.js'), 'utf8');
+const dashRankHtml = fs.readFileSync(path.join(ROOT_DIR, 'dashboard/dashboard.html'), 'utf8');
+const optsRankHtml = fs.readFileSync(path.join(ROOT_DIR, 'options/options.html'), 'utf8');
+assert(evaluatorSource.includes('aggregateByBandAndCell'), 'evaluator aggregates throughput by band and cell');
+assert(fs.readFileSync(path.join(ROOT_DIR, 'dashboard/dashboard.js'), 'utf8').includes('bandCellFilter'), 'dashboard filters history from a band and cell row click');
+assert(fs.readFileSync(path.join(ROOT_DIR, 'dashboard/dashboard.css'), 'utf8').includes('.band-cell-row'), 'band and cell rows are clickable and highlighted');
+assert(fs.existsSync(path.join(ROOT_DIR, 'tests/pages.test.js')), 'page boot tests cover popup, options, history and dashboard');
+const storeSource = fs.readFileSync(path.join(ROOT_DIR, 'shared/history_store.js'), 'utf8');
+const backgroundSource = fs.readFileSync(path.join(ROOT_DIR, 'background.js'), 'utf8');
+const scraperSource = fs.readFileSync(path.join(ROOT_DIR, 'scripts/speedtest_scraper.js'), 'utf8');
+assert(storeSource.includes('createHistoryStore') && storeSource.includes('enqueue'), 'history store serializes writes through one queue');
+assert(backgroundSource.includes("importScripts('shared/history_store.js')"), 'background owns the serialized history writer');
+assert(backgroundSource.includes("HISTORY_APPEND") && backgroundSource.includes("HISTORY_DELETE_RANGE"), 'background handles history append and range delete messages');
+assert(scraperSource.includes("type: 'HISTORY_APPEND'") && !scraperSource.includes('netpulse_history: history'), 'speedtest scraper appends through the background instead of writing history itself');
+assert(!backgroundSource.includes('CAPTURE_ACTIVE_TAB'), 'dead capture handler is removed');
+
+const credentialsSource = fs.readFileSync(path.join(ROOT_DIR, 'shared/credentials.js'), 'utf8');
+const optionsSource = fs.readFileSync(path.join(ROOT_DIR, 'options/options.js'), 'utf8');
+const privacySource = fs.readFileSync(path.join(ROOT_DIR, 'docs/privacy.html'), 'utf8');
+assert(credentialsSource.includes('AES-GCM') && credentialsSource.includes('crypto.getRandomValues'), 'credentials module encrypts with AES-GCM and random IVs');
+assert(backgroundSource.includes("importScripts('shared/credentials.js')") && backgroundSource.includes('SAVE_CREDENTIALS') && backgroundSource.includes('migratePlaintextCredentials'), 'background encrypts credentials and migrates legacy plaintext');
+assert(!optionsSource.includes('routerPassword: inputPassword.value'), 'options never copies the typed password into settings');
+assert(optionsSource.includes("type: 'SAVE_CREDENTIALS'"), 'options saves the password through the encrypted vault');
+assert(fs.existsSync(path.join(ROOT_DIR, 'tests/credentials.test.js')), 'credential encryption has round-trip tests');
+assert(fs.existsSync(path.join(ROOT_DIR, 'tests/browser/extension_smoke.mjs')), 'real Chrome smoke test exists');
+assert(privacySource.includes('AES-GCM') && !privacySource.includes('without encryption'), 'privacy page describes the encryption truthfully');
+assert(I18n.t('bc_filter_on', 'ar', { band: 'N78', pci: '214' }) !== 'bc_filter_on', 'band filter feedback is translated');
+assert(dashRankHtml.includes('band-cell-tbody'), 'dashboard renders the band and cell ranking table');
+assert(optsRankHtml.includes('btn-test-notification'), 'settings offers a test notification button');
+assert(I18n.t('band_cell_title', 'ar') !== 'band_cell_title', 'band and cell ranking strings are translated');
+assert(I18n.t('btn_test_notification', 'ar') !== 'btn_test_notification', 'test notification button is translated');
+
+const dashboardScript = fs.readFileSync(path.join(ROOT_DIR, 'dashboard/dashboard.js'), 'utf8');
+assert(
+  dashboardScript.includes('netpulse_settings') &&
+  dashboardScript.includes("type: 'GET_CREDENTIALS'"),
+  'dashboard portal card reads the router password from Settings with the vault as fallback'
+);
 const dashboardHtml = fs.readFileSync(path.join(ROOT_DIR, 'dashboard/dashboard.html'), 'utf8');
 assert(dashboardHtml.includes('id="modal-portals-overlay"'), 'Dashboard contains modal-portals-overlay');
 assert(dashboardHtml.includes('https://192.168.1.1'), 'Dashboard modal links to https://192.168.1.1');
@@ -155,12 +241,34 @@ assert(dashboardHtml.includes('id="btn-open-portals"'), 'Dashboard topbar contai
 
 const routerScraperCode = fs.readFileSync(path.join(ROOT_DIR, 'scripts/router_scraper.js'), 'utf8');
 assert(routerScraperCode.includes('autoFillRouterCredentials'), 'router_scraper.js includes autoFillRouterCredentials function');
-assert(routerScraperCode.includes('SKdigital8008@'), 'router_scraper.js includes target password SKdigital8008@');
-assert(routerScraperCode.includes('admin'), 'router_scraper.js includes target username admin');
+const credentialBearingFiles = [
+  'options/options.js',
+  'options/options.html',
+  'dashboard/dashboard.js',
+  'dashboard/dashboard.html',
+  'scripts/router_scraper.js'
+];
+const leakedCredFiles = credentialBearingFiles.filter(rel => {
+  const code = fs.readFileSync(path.join(ROOT_DIR, rel), 'utf8');
+  if (/routerPassword\s*:\s*['"][^'"]{8,}['"]/.test(code)) return true;
+  return /DEFAULT_ROUTER_CREDS\s*=\s*\{[^}]*pass:\s*['"][^'"]+['"]/.test(code);
+});
+assert(leakedCredFiles.length === 0, 'no bundled file ships a hardcoded router password (' + leakedCredFiles.join(', ') + ')');
+assert(
+  routerScraperCode.includes('Password not set in Settings') &&
+  /if \(targetPass\) \{\s*passInputs\.forEach/.test(routerScraperCode),
+  'router_scraper.js fills the username alone when no password is stored, and only writes password fields when one is configured'
+);
+const speedtestHudCode = fs.readFileSync(path.join(ROOT_DIR, 'scripts/speedtest_scraper.js'), 'utf8');
+assert(
+  routerScraperCode.includes('hudTransparent !== false') && speedtestHudCode.includes('hudTransparent !== false'),
+  'both HUDs honour the transparent/solid HUD setting'
+);
 
 // 6. Speedtest Scraper Engine Verification
 const speedtestCode = fs.readFileSync(path.join(ROOT_DIR, 'scripts/speedtest_scraper.js'), 'utf8');
 assert(speedtestCode.includes('extractSpeedtestNetMetrics'), 'speedtest_scraper.js includes extractSpeedtestNetMetrics');
+assert(storeSource.includes('MAX_ENTRIES = 500') && storeSource.includes('slice(0, MAX_ENTRIES)'), 'history store caps records at 500');
 assert(speedtestCode.includes('findNumericFromSelectors'), 'speedtest_scraper.js includes multi-selector scanner');
 assert(speedtestCode.includes('DOWNLOAD[^\\r\\n]*UPLOAD'), 'speedtest_scraper.js includes multi-column layout fallback regex');
 
@@ -265,6 +373,15 @@ assert(!scraperContent.includes('new MutationObserver'), 'speedtest_scraper.js d
 assert(!scraperContent.includes('document.body.innerText'), 'speedtest_scraper.js does NOT trigger synchronous layout reflow with document.body.innerText');
 assert(scraperContent.includes('window.top !== window.self'), 'speedtest_scraper.js includes top-level benchmark window guard');
 assert(scraperContent.includes('netpulse-st-close-btn'), 'speedtest_scraper.js includes dismissible HUD close button');
+assert(
+  /pointer-events: none !important/.test(scraperContent) &&
+  /pointer-events: none !important/.test(routerScraperCode) &&
+  /pointer-events: auto/.test(scraperContent) &&
+  /pointer-events: auto/.test(routerScraperCode),
+  'both on-page HUDs are click-through with interactive buttons'
+);
+assert(scraperContent.includes('window.__netpulse_speedtest_hud_dismissed'), 'speedtest HUD dismissal holds for the page session');
+assert(routerScraperCode.includes('netpulse-hud-close-btn'), 'router_scraper.js includes dismissible HUD close button');
 assert(scraperContent.includes('Speedtest.net Ready'), 'speedtest_scraper.js includes fast idle short-circuit for Speedtest home screen');
 assert(scraperContent.includes('getSpeedtestResultInfo'), 'speedtest_scraper.js includes getSpeedtestResultInfo completion detector');
 assert(scraperContent.includes('history.pushState'), 'speedtest_scraper.js intercepts history.pushState for instant result URL navigation');

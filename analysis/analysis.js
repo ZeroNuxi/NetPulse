@@ -968,7 +968,7 @@
             if (chrome.scripting && chrome.scripting.executeScript) {
               await chrome.scripting.executeScript({
                 target: { tabId: tab.id, allFrames: true },
-                files: ['shared/evaluator.js', 'scripts/router_scraper.js']
+                files: ['shared/evaluator.js', 'adapters/registry.js', 'adapters/zyxel.js', 'adapters/huawei.js', 'adapters/zte.js', 'scripts/router_scraper.js']
               });
               await chrome.scripting.executeScript({
                 target: { tabId: tab.id, allFrames: true },

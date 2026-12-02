@@ -153,6 +153,7 @@
    * On-Page Speedtest NetPulse HUD
    */
   function injectSpeedtestHud() {
+    if (window.__netpulse_speedtest_hud_dismissed) return;
     if (document.getElementById('netpulse-speedtest-hud')) return;
 
     const hud = document.createElement('div');
@@ -165,8 +166,12 @@
       'height: auto !important',
       'max-width: 400px !important',
       'z-index: 999999 !important',
-      'background-color: #0b0f19 !important',
-      'border: 1px solid #1f2937 !important',
+      // Translucent by default so the test page stays readable behind the badge.
+      // Settings > "Transparent HUD overlay" turns this back into the solid panel.
+      'background-color: rgba(11, 15, 25, 0.65) !important',
+      'backdrop-filter: blur(8px) !important',
+      '-webkit-backdrop-filter: blur(8px) !important',
+      'border: 1px solid rgba(31, 41, 55, 0.8) !important',
       'border-radius: 6px !important',
       'padding: 7px 11px !important',
       'color: #f3f4f6 !important',
@@ -177,7 +182,9 @@
       'gap: 8px !important',
       'box-shadow: 0 4px 14px rgba(0, 0, 0, 0.6) !important',
       'user-select: none !important',
-      'pointer-events: auto !important',
+      // Click-through: the badge never eats clicks meant for Speedtest / Fast.com.
+      // Its buttons opt back in individually.
+      'pointer-events: none !important',
       'box-sizing: border-box !important'
     ].join(';');
 
@@ -191,13 +198,31 @@
       <div style="height: 14px; width: 1px; background-color: #1f2937;"></div>
       <div style="display: flex; align-items: center; gap: 6px;">
         <span id="netpulse-st-dot" style="width: 7px; height: 7px; border-radius: 50%; background-color: #10b981; display: inline-block;"></span>
-        <span id="netpulse-st-status" style="font-family: ui-monospace, monospace; color: #9ca3af; font-size: 11px;">${platformName} Detected</span>
+        <span id="netpulse-st-status" style="font-family: ui-monospace, monospace; color: #cbd5e1; font-size: 11px;">${platformName} Detected</span>
       </div>
-      <button id="netpulse-st-capture-btn" type="button" style="background-color: #111827; border: 1px solid #1f2937; color: #f3f4f6; padding: 3px 8px; border-radius: 4px; font-size: 11px; cursor: pointer; font-family: inherit;">Capture Now</button>
-      <button id="netpulse-st-close-btn" type="button" title="Dismiss NetPulse Badge" style="background: none; border: none; color: #6b7280; cursor: pointer; padding: 0 3px; font-size: 15px; line-height: 1; margin-left: 2px;">&times;</button>
+      <button id="netpulse-st-capture-btn" type="button" style="pointer-events: auto; background-color: #111827; border: 1px solid #1f2937; color: #f3f4f6; padding: 3px 8px; border-radius: 4px; font-size: 11px; cursor: pointer; font-family: inherit;">Capture Now</button>
+      <button id="netpulse-st-close-btn" type="button" title="Dismiss NetPulse Badge" style="pointer-events: auto; background: none; border: none; color: #cbd5e1; cursor: pointer; padding: 0 3px; font-size: 15px; line-height: 1; margin-left: 2px; font-family: inherit;">&times;</button>
     `;
 
     document.body.appendChild(hud);
+
+    // Appearance follows netpulse_settings.hudTransparent (transparent by default)
+    // and updates live when the setting changes.
+    const applyHudAppearance = (settings) => {
+      const transparent = !settings || settings.hudTransparent !== false;
+      hud.style.setProperty('background-color', transparent ? 'rgba(11, 15, 25, 0.65)' : '#0b0f19', 'important');
+      hud.style.setProperty('border-color', transparent ? 'rgba(31, 41, 55, 0.8)' : '#1f2937', 'important');
+      hud.style.setProperty('backdrop-filter', transparent ? 'blur(8px)' : 'none', 'important');
+      hud.style.setProperty('-webkit-backdrop-filter', transparent ? 'blur(8px)' : 'none', 'important');
+    };
+    try {
+      chrome.storage.local.get(['netpulse_settings'], (res) => applyHudAppearance(res && res.netpulse_settings));
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes.netpulse_settings) {
+          applyHudAppearance(changes.netpulse_settings.newValue);
+        }
+      });
+    } catch (e) {}
 
     document.getElementById('netpulse-st-capture-btn').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -213,6 +238,8 @@
     if (closeBtn) {
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        // Stays hidden for this page until the script is injected again.
+        window.__netpulse_speedtest_hud_dismissed = true;
         hud.remove();
       });
     }
@@ -729,9 +756,8 @@
     lastLoggedTestId = testKey;
 
     try {
-      const storage = await chrome.storage.local.get(['netpulse_router_latest', 'netpulse_history']);
+      const storage = await chrome.storage.local.get(['netpulse_router_latest']);
       const latestRouter = storage.netpulse_router_latest || null;
-      const history = storage.netpulse_history || [];
 
       const routerMetrics = (latestRouter && latestRouter.metrics) ? latestRouter.metrics : null;
 
@@ -762,10 +788,12 @@
         correlationAnalysis: correlationAnalysis
       };
 
-      history.unshift(logEntry);
-      if (history.length > 500) history.length = 500;
-
-      await chrome.storage.local.set({ netpulse_history: history });
+      // One serialized writer in the background: appends cannot race a delete
+      // or merge from another tab and silently drop this record.
+      const appendResult = await chrome.runtime.sendMessage({ type: 'HISTORY_APPEND', entry: logEntry });
+      if (!appendResult || appendResult.status !== 'ok') {
+        console.warn('[NetPulse] History append failed:', appendResult && appendResult.message);
+      }
 
       const pairedSignal = routerMetrics && routerMetrics.rsrp !== null
         ? `RSRP: ${routerMetrics.rsrp} dBm | SINR: ${routerMetrics.sinr} dB`

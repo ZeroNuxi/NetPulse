@@ -110,6 +110,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnExportJson = document.getElementById('btn-export-json');
   const btnOpenClearModal = document.getElementById('btn-open-clear-modal');
 
+  // Band & Cell ranking
+  const bandCellTbody = document.getElementById('band-cell-tbody');
+  const bandCellCount = document.getElementById('band-cell-count');
+
   // Clear Modal Elements
   const modalClearOverlay = document.getElementById('modal-clear-overlay');
   const btnModalCancel = document.getElementById('btn-modal-cancel');
@@ -146,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnToggleCredPass = document.getElementById('btn-toggle-cred-pass');
   const credDisplayPass = document.getElementById('cred-display-pass');
   const credDisplayUser = document.getElementById('cred-display-user');
-  let configuredRouterPass = 'SKdigital8008@';
+  let configuredRouterPass = '';
   let isPassRevealed = false;
 
   // Toast Element
@@ -176,6 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
       updatePrivacyUi();
       renderLiveTelemetry(currentRouterData);
       renderTable();
+      renderBandCellPerformance();
       showToast(privacyMode
         ? (i18n ? i18n.t('toast_privacy_enabled', currentLang) : 'Privacy Mode Enabled.')
         : (i18n ? i18n.t('toast_privacy_disabled', currentLang) : 'Privacy Mode Disabled.'));
@@ -342,16 +347,25 @@ document.addEventListener('DOMContentLoaded', () => {
   // Password visibility toggle
   if (btnToggleCredPass && credDisplayPass) {
     btnToggleCredPass.addEventListener('click', () => {
+      if (!configuredRouterPass) return;
       isPassRevealed = !isPassRevealed;
       credDisplayPass.textContent = isPassRevealed ? configuredRouterPass : '•••••••••••••';
     });
   }
 
   // Copy credentials to clipboard handlers
-  document.querySelectorAll('.btn-copy-cred[data-copy]').forEach((btn) => {
+  document.querySelectorAll('.btn-copy-cred').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const text = btn.getAttribute('data-copy');
-      if (!text) return;
+      const source = btn.getAttribute('data-copy-source');
+      const text = source === 'pass'
+        ? configuredRouterPass
+        : (source === 'user'
+          ? (credDisplayUser ? credDisplayUser.textContent : '')
+          : btn.getAttribute('data-copy'));
+      if (!text) {
+        showToast(currentLang === 'ar' ? 'لا توجد بيانات اعتماد محفوظة بعد' : 'No credentials saved yet');
+        return;
+      }
       try {
         await navigator.clipboard.writeText(text);
         showToast(i18n ? i18n.t('copied_to_clipboard', currentLang) : 'Copied to clipboard');
@@ -753,6 +767,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const sortVal = selectSort.value;
 
     filteredHistory = allHistory.filter((item) => {
+      if (bandCellFilter) {
+        const r = item.router || {};
+        const band = r.band ? String(r.band).toUpperCase() : 'Unknown';
+        const pci = (r.pci !== null && r.pci !== undefined && r.pci !== '') ? String(r.pci) : null;
+        if (band !== bandCellFilter.band || pci !== bandCellFilter.pci) return false;
+      }
+
       if (sourceFilter !== 'ALL') {
         const s = (item.source || '').toLowerCase();
         if (sourceFilter === 'Speedtest.net' && !s.includes('speedtest')) return false;
@@ -768,6 +789,7 @@ document.addEventListener('DOMContentLoaded', () => {
           st.isp,
           st.server,
           r.band,
+          r.pci,
           r.cellId,
           item.correlationAnalysis
         ].filter(Boolean).join(' ').toLowerCase();
@@ -1036,8 +1058,8 @@ document.addEventListener('DOMContentLoaded', () => {
     closeDeleteEntryModal();
 
     try {
-      allHistory = allHistory.filter(e => (e.id || String(e.timestamp)) !== idToDelete);
-      await chrome.storage.local.set({ netpulse_history: allHistory });
+      const result = await chrome.runtime.sendMessage({ type: 'HISTORY_DELETE', id: idToDelete });
+      allHistory = (result && result.history) || allHistory.filter(e => (e.id || String(e.timestamp)) !== idToDelete);
       applyFiltersAndSort();
       showToast('Record deleted successfully.');
     } catch (err) {
@@ -1108,9 +1130,12 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     try {
-      allHistory = allHistory.filter(e => !ids.has(e.id || String(e.timestamp)));
-      allHistory.unshift(mergedEntry);
-      await chrome.storage.local.set({ netpulse_history: allHistory });
+      const result = await chrome.runtime.sendMessage({
+        type: 'HISTORY_MERGE',
+        ids: Array.from(ids),
+        entry: mergedEntry
+      });
+      allHistory = (result && result.history) || [mergedEntry, ...allHistory.filter(e => !ids.has(e.id || String(e.timestamp)))].slice(0, 500);
       selectedRowIds.clear();
       applyFilters();
       renderTable();
@@ -1130,6 +1155,70 @@ document.addEventListener('DOMContentLoaded', () => {
 
 
   /* ==========================================================================
+     BAND & CELL PERFORMANCE RANKING
+     ========================================================================== */
+  let bandCellFilter = null;
+
+  function renderBandCellPerformance() {
+    if (!bandCellTbody) return;
+
+    const evaluator = window.NetPulseEvaluator;
+    const rows = evaluator && evaluator.aggregateByBandAndCell
+      ? evaluator.aggregateByBandAndCell(allHistory)
+      : [];
+
+    if (rows.length === 0) {
+      bandCellTbody.innerHTML = `<tr><td colspan="6" class="mono" style="color: var(--text-muted);"><span data-i18n="bc_empty">${i18n ? i18n.t('bc_empty', currentLang) : 'No paired runs yet.'}</span></td></tr>`;
+      if (bandCellCount) bandCellCount.textContent = `0 ${i18n ? i18n.t('bc_groups', currentLang) : 'groups'}`;
+      return;
+    }
+
+    const esc = (value) => String(value).replace(/[&<>"']/g, (c) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[c]));
+
+    bandCellTbody.innerHTML = rows.map((row) => {
+      const pci = row.pci === null
+        ? '--'
+        : (privacyMode && evaluator ? evaluator.redactSensitiveData(row.pci, 'pci') : row.pci);
+      const up = row.avgUploadMbps === null ? '--' : `${row.avgUploadMbps} Mbps`;
+      const ping = row.avgPingMs === null ? '--' : `${row.avgPingMs} ms`;
+      const isActive = bandCellFilter && bandCellFilter.band === row.band && bandCellFilter.pci === row.pci;
+      return `<tr class="band-cell-row${isActive ? ' is-active' : ''}" data-band="${esc(row.band)}" data-pci="${row.pci === null ? '' : esc(row.pci)}">
+        <td class="mono">${esc(row.band)}</td>
+        <td class="mono">${esc(pci)}</td>
+        <td class="mono">${row.runs}</td>
+        <td class="mono text-emerald">${row.avgDownloadMbps} Mbps</td>
+        <td class="mono">${up}</td>
+        <td class="mono">${ping}</td>
+      </tr>`;
+    }).join('');
+
+    if (bandCellCount) {
+      bandCellCount.textContent = `${rows.length} ${i18n ? i18n.t('bc_groups', currentLang) : 'groups'}`;
+    }
+  }
+
+  if (bandCellTbody) {
+    bandCellTbody.addEventListener('click', (event) => {
+      const row = event.target && event.target.closest ? event.target.closest('tr.band-cell-row') : null;
+      if (!row) return;
+
+      const band = row.getAttribute('data-band') || 'Unknown';
+      const pci = row.getAttribute('data-pci') || null;
+      const same = bandCellFilter && bandCellFilter.band === band && bandCellFilter.pci === pci;
+      bandCellFilter = same ? null : { band, pci };
+
+      applyFiltersAndSort();
+      renderBandCellPerformance();
+      showToast(same
+        ? (i18n ? i18n.t('bc_filter_cleared', currentLang) : 'Band and cell filter cleared')
+        : (i18n ? i18n.t('bc_filter_on', currentLang, { band, pci: pci || '--' }) : `Filtered to ${band} / PCI ${pci || '--'}`),
+        false);
+    });
+  }
+
+  /* ==========================================================================
      LOAD DATA FROM STORAGE
      ========================================================================== */
   function loadStorageData() {
@@ -1138,7 +1227,7 @@ document.addEventListener('DOMContentLoaded', () => {
       'netpulse_history',
       'netpulse_theme',
       'netpulse_lang',
-      'netpulse_router_creds',
+      'netpulse_settings',
       'netpulse_privacy_mode'
     ], (res) => {
       // Preferences
@@ -1151,16 +1240,32 @@ document.addEventListener('DOMContentLoaded', () => {
       privacyMode = !!res.netpulse_privacy_mode;
       updatePrivacyUi();
 
-      // Router Credentials
-      if (res.netpulse_router_creds) {
-        if (res.netpulse_router_creds.pass) {
-          configuredRouterPass = res.netpulse_router_creds.pass;
-          if (isPassRevealed && credDisplayPass) credDisplayPass.textContent = configuredRouterPass;
-        }
-        if (res.netpulse_router_creds.user && credDisplayUser) {
-          credDisplayUser.textContent = res.netpulse_router_creds.user;
-        }
+      // Credentials live encrypted in the background vault. Local storage only
+      // holds the username, never the password.
+      const settings = res.netpulse_settings || {};
+      const routerUser = settings.routerUsername || '';
+      configuredRouterPass = '';
+      if (routerUser && credDisplayUser) credDisplayUser.textContent = routerUser;
+      if (credDisplayPass) {
+        credDisplayPass.textContent = currentLang === 'ar' ? 'مقفلة' : 'Locked';
       }
+
+      chrome.runtime.sendMessage({ type: 'GET_CREDENTIALS' }, (creds) => {
+        if (!creds) return;
+        if (creds.username && credDisplayUser) credDisplayUser.textContent = creds.username;
+        configuredRouterPass = creds.password || '';
+        if (credDisplayPass) {
+          if (creds.locked) {
+            credDisplayPass.textContent = currentLang === 'ar'
+              ? 'مقفلة (أعد إدخال كلمة المرور في الإعدادات)'
+              : 'Locked (re-enter in Settings)';
+          } else {
+            credDisplayPass.textContent = configuredRouterPass
+              ? (isPassRevealed ? configuredRouterPass : '•••••••••••••')
+              : (currentLang === 'ar' ? 'غير مضبوطة' : 'Not configured');
+          }
+        }
+      });
 
       // Game Server Probe Target Preference
       if (res.netpulse_game_probe_target) {
@@ -1173,6 +1278,7 @@ document.addEventListener('DOMContentLoaded', () => {
       renderLiveTelemetry(res.netpulse_router_latest || null);
       allHistory = res.netpulse_history || [];
       applyFiltersAndSort();
+      renderBandCellPerformance();
     });
   }
 
@@ -1209,6 +1315,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (changes.netpulse_history) {
       allHistory = changes.netpulse_history.newValue || [];
       applyFiltersAndSort();
+      renderBandCellPerformance();
     }
   });
 
@@ -1279,7 +1386,7 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
           await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },
-            files: ['shared/evaluator.js', 'scripts/router_scraper.js']
+            files: ['shared/evaluator.js', 'adapters/registry.js', 'adapters/zyxel.js', 'adapters/huawei.js', 'adapters/zte.js', 'scripts/router_scraper.js']
           });
 
           const results = await chrome.scripting.executeScript({

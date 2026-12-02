@@ -5,7 +5,7 @@
 [![Manifest](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-3b82f6.svg)](manifest.json)
 [![I18n](https://img.shields.io/badge/Languages-English%20%7C%20العربية%20(RTL)-f59e0b.svg)](shared/i18n.js)
 [![Documentation](https://img.shields.io/badge/Documentation-Interactive%20Guide-6366f1.svg)](docs/index.html)
-[![Tests](https://img.shields.io/badge/Verification-499%2B%20Passing-10b981.svg)](verify_netpulse.js)
+[![Tests](https://img.shields.io/badge/Verification-538%2B%20Passing-10b981.svg)](verify_netpulse.js)
 
 **NetPulse** is a production-grade cellular router RF telemetry monitor, internal speedtest benchmark suite, and competitive gaming latency diagnostics engine. Designed specifically for 5G / 4G LTE fixed-wireless broadband gateways (optimized for the **Zyxel NR5103E**, Huawei, ZTE, and all gateways across `192.168.*.*`, `10.*.*.*`, and `172.16.*.*`), NetPulse bridges the gap between physical radio-frequency (RF) signal conditions and actual network throughput benchmarks.
 
@@ -59,7 +59,7 @@ Developed and maintained by **[@ZerroDevs](https://github.com/ZerroDevs)**.
 
 ---
 
-## 1. Semi-Circular Speedometer Canvas & Internal Speedtest Suite (`speedtest/`)
+## 1. Semi-Circular Speedometer Canvas & Throughput Probe (`speedtest/`)
 
 A completely self-contained, offline-compatible pure JavaScript speedtest engine that measures network performance directly in the browser:
 
@@ -133,7 +133,7 @@ A 5-part power-user latency diagnostic engine built directly into the main Telem
 - **Subnet Auto-Detection**: Monitors `http://` and `https://` interfaces across private subnets (`192.168.*.*`, `10.*.*.*`, `172.16.*.*`, `localhost`).
 - **Automated Credential Injection**:
   - Automatically identifies login fields for username and password.
-  - Injects target credentials (`admin` / user configured password).
+  - Injects the credentials you enter in Settings (`admin` by default). No password is bundled with the extension, and auto-fill stays off until you set one.
   - Uses `document.execCommand('insertText')` combined with prototype property descriptors to bypass reactive frameworks (React, Vue, Angular).
   - Multi-phase anti-wipe protection timers (100ms and 350ms) prevent router scripts from clearing credentials on input blur.
 - **Multi-Pass RF Metric Extraction**:
@@ -213,8 +213,11 @@ NetPulse/
 ├── README.md                  # Comprehensive technical documentation
 ├── manifest.json              # Chrome Manifest V3 configuration & permissions
 ├── background.js              # Service worker (lifecycle, badge, speedtest & router bus)
-├── verify_netpulse.js         # Automated verification suite (499+ passing tests)
+├── verify_netpulse.js         # Structural verification suite (538 assertions)
 ├── generate_icons.js          # PNG icon generation utility
+├── package.json               # Dev tooling for adapter tests (jsdom)
+├── adapters/                  # Router adapters (registry, Zyxel, Huawei, ZTE)
+├── tests/                     # jsdom extraction tests and fixture pages
 │
 ├── release/
 │   └── NetPulse.zip           # Production extension release package
@@ -224,7 +227,7 @@ NetPulse/
 │   └── i18n.js                # Bilingual dictionary (EN/AR) & dynamic RTL switching engine
 │
 ├── speedtest/
-│   ├── speedtest.html         # Mini Speedtest suite & radial canvas gauge
+│   ├── speedtest.html         # Throughput probe & radial canvas gauge
 │   ├── speedtest.css          # Speedometer styling, center HUD overlay & themes
 │   ├── speedtest.js           # Radial gauge renderer, needle easing & controller
 │   └── speedtest_worker.js    # Multi-stream pure JS download/upload/ping engine
@@ -293,7 +296,10 @@ NetPulse/
 ## Automated Verification Suite
 
 NetPulse includes a comprehensive, standalone Node.js automated test suite (`verify_netpulse.js`) that validates:
-- Manifest V3 permission structures and host permissions.
+- Manifest V3 permission structure: no host access at install, optional site
+  access granted from Settings, background injection only after the grant.
+- Credential encryption (AES-GCM round-trip), serialized history writes, host
+  classification, encryption migration and page boot behaviour.
 - File existence and integrity across all components.
 - RF evaluation grading algorithms across 3GPP threshold ranges.
 - Full English and Arabic translation key parity.
@@ -304,7 +310,25 @@ NetPulse includes a comprehensive, standalone Node.js automated test suite (`ver
 - Strict **Zero-Emoji** compliance across all project files.
 - Main-thread freeze prevention.
 
-To execute the test suite:
+Adapter extraction is tested in jsdom against fixture pages, and the aggregation,
+history store, credential encryption and host classification are unit tested:
+```bash
+npm install
+npm test
+```
+
+The pages and the extension pipeline are exercised in real headless Chromium:
+```bash
+node tests/browser/extension_smoke.mjs
+```
+It loads the unpacked extension, saves encrypted credentials, checks the optional
+access gate, then runs the granted path with a copied build: auto-fill, Zyxel
+metrics in a real content script, the serialized history append, and page load.
+Chrome's optional-permission prompt is native UI that headless cannot accept, so
+the grant click itself is a manual check.
+
+The structural suite checks manifests, files, math, i18n parity, gradients, emoji,
+gauge geometry and build hygiene:
 ```bash
 node verify_netpulse.js
 ```
@@ -313,7 +337,7 @@ Expected output:
 ```
 === NETPULSE VERIFICATION SUITE ===
 ...
-Verification Complete: 499 passed, 0 failed.
+Verification Complete: 538 passed, 0 failed.
 ALL TESTS PASSED SUCCESSFULLY.
 ```
 

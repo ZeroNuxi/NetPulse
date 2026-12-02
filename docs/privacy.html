@@ -116,6 +116,7 @@
               <li data-i18n="priv_p1"><strong>Local Storage Only:</strong> All cellular signal metrics (RSRP, SINR, Cell ID) and speedtest results are stored exclusively in <code>chrome.storage.local</code> inside your browser.</li>
               <li data-i18n="priv_p2"><strong>Zero Analytics / Tracking:</strong> NetPulse contains zero tracking scripts, zero telemetry trackers, and zero Google Analytics.</li>
               <li data-i18n="priv_p3"><strong>No External Data Transmission:</strong> Router stats and credentials never leave your local machine or your local subnet (`192.168.*.*`, `10.*.*.*`).</li>
+              <li><strong>Router Credentials:</strong> The optional router password you save is encrypted with AES-GCM before it reaches <code>chrome.storage.local</code>. The encryption key is random per browser session, held in <code>chrome.storage.session</code> (memory only, cleared when the browser exits). After a browser restart, auto-fill stays off until you re-enter the password once in Settings. Plaintext passwords are migrated into the encrypted vault on startup. History keeps at most 500 records. Clear the saved password at any time from Settings.</li>
               <li data-i18n="priv_p4"><strong>Open Source Auditability:</strong> The complete source code is publicly accessible on GitHub under the MIT License for community security auditing.</li>
             </ul>
           </div>
